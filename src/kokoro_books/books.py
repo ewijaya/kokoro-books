@@ -1,0 +1,139 @@
+import posixpath as pp
+import unicodedata
+from pathlib import Path
+from urllib.parse import unquote
+from zipfile import ZipFile
+
+from lxml import etree as xml
+
+
+def clean(s: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", s.replace("\xad", "")).split())
+
+
+def resolve(base: str, link: str) -> str:
+    return pp.normpath(pp.join(pp.dirname(base), unquote(link)))
+
+
+def epub(path: Path, notes=True) -> tuple:
+    with ZipFile(path) as z:
+        if "META-INF/encryption.xml" in z.namelist():
+            raise ValueError("Encrypted resources unsupported")
+        if sum(i.file_size for i in z.infolist()) > 512 * 1024**2:
+            raise ValueError("Archive too large")
+
+        def read(name):
+            root = xml.fromstring(
+                z.read(name), xml.XMLParser(resolve_entities=False, no_network=True)
+            )
+            for e in root.iter():
+                if isinstance(e.tag, str):
+                    e.tag = xml.QName(e).localname
+            return root
+
+        opf = read("META-INF/container.xml").find(".//rootfile").get("full-path")
+        package = read(opf)
+        meta = {
+            k: clean(", ".join(x.text or "" for x in package.findall("metadata/" + k)))
+            for k in ("title", "creator", "language", "subject")
+        }
+        items = {
+            x.get("id"): resolve(opf, x.get("href"))
+            for x in package.findall("manifest/item")
+        }
+        toc = {}
+        cover = None
+        nav = set()
+        for x in package.findall("manifest/item"):
+            name = items[x.get("id")]
+            props = x.get("properties", "").split()
+            if "cover-image" in props or package.xpath(
+                'metadata/meta[@name="cover"]/@content'
+            ) == [x.get("id")]:
+                cover = z.read(name)
+            if "nav" in props:
+                nav.add(name)
+                for a in read(name).xpath(
+                    '//nav[@*[local-name()="type"]="toc"]//a[@href]'
+                ):
+                    toc[resolve(name, a.get("href"))] = clean("".join(a.itertext()))
+            if x.get("media-type") == "application/x-dtbncx+xml":
+                for point in read(name).iter("navPoint"):
+                    toc.setdefault(
+                        resolve(name, point.find("content").get("src")),
+                        point.findtext("navLabel/text"),
+                    )
+        chapters = []
+        seen = set()
+        pending = None
+        for ref in package.findall("spine/itemref"):
+            name = items[ref.get("idref")]
+            if name in seen or name in nav:
+                continue
+            seen.add(name)
+            body = read(name).find("body")
+            if body is None:
+                raise ValueError(f"Expected XHTML body in {name}")
+            headings = body.xpath("./h1|./h2|./h3")
+            if headings and clean("".join(headings[0].itertext())).lower() in (
+                "contents",
+                "table of contents",
+            ):
+                for table in body.xpath("./table[.//a]"):
+                    body.remove(table)
+            title = toc.get(name) or pending
+            lines = []
+            buf = []
+
+            def flush():
+                raw = "".join(buf)
+                if clean(raw):
+                    lines.append(raw)
+                buf.clear()
+
+            def boundary(label):
+                nonlocal title, lines
+                flush()
+                if lines:
+                    chapters.append((title or f"Section {len(chapters) + 1}", lines))
+                lines = []
+                title = label
+
+            def walk(e):
+                tag = e.tag
+                if (
+                    not isinstance(tag, str)
+                    or tag in ("nav", "script", "style")
+                    or "hidden" in e.attrib
+                ):
+                    return
+                if not notes and set(
+                    e.get("{http://www.idpf.org/2007/ops}type", "").split()
+                ) & {"footnote", "endnote", "noteref", "endnotes", "footnotes"}:
+                    return
+                label = toc.get(name + "#" + e.get("id", ""))
+                if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                    heading = clean("".join(e.itertext()))
+                    if heading:
+                        boundary(label or heading)
+                    return
+                if label:
+                    boundary(label)
+                block = (
+                    tag
+                    in ["p", "div", "blockquote", "section", "article", "aside", "li", "tr", "pre", "figure"]
+                )
+                if block:
+                    flush()
+                buf.append(" " if tag in ("br", "td", "th") else e.text or "")
+                for child in e:
+                    walk(child)
+                    buf.append(child.tail or "")
+                if block:
+                    flush()
+
+            walk(body)
+            flush()
+            pending = None if lines else title
+            boundary(None)
+        return meta, chapters, cover

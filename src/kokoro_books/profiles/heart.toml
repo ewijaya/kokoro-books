@@ -1,0 +1,14 @@
+id = "heart"
+name = "Heart"
+description = "American English stock voice"
+accent = "American"
+language = "en-us"
+status = "tested"
+genres = ["general"]
+speed = 1.0
+sentence_ms = 120
+paragraph_ms = 350
+chapter_ms = 1000
+
+[voices]
+af_heart = 1.0

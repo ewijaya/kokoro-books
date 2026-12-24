@@ -1,0 +1,13 @@
+[project]
+name="kokoro-books"
+version="0.1.0"
+requires-python=">=3.11"
+dependencies=["kokoro-onnx==0.6.1","numpy>=1.26","pypdf>=6","lxml>=5"]
+license="MIT"
+[project.scripts]
+kokoro-books="kokoro_books.cli:main"
+[build-system]
+requires=["hatchling"]
+build-backend="hatchling.build"
+[dependency-groups]
+dev=["pytest>=8","ruff"]
