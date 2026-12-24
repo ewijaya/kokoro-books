@@ -2,6 +2,8 @@ import json
 import subprocess as sp
 from pathlib import Path
 
+import numpy as np
+
 from .studio import HOME, atomic, cached, save
 
 
@@ -12,6 +14,10 @@ def verify(file: Path, expected=None) -> dict:
                 "ffprobe",
                 "-v",
                 "error",
+                "-protocol_whitelist",
+                "file",
+                "-f",
+                "mov",
                 "-show_format",
                 "-show_chapters",
                 "-show_streams",
@@ -47,6 +53,12 @@ def verify(file: Path, expected=None) -> dict:
     if not chapters or abs(duration - end) > 0.12 or not tags.get("title"):
         raise ValueError("Missing metadata or incomplete timeline")
     if expected:
+        if (
+            expected.get("track_language")
+            and audio[0].get("tags", {}).get("language", "und")
+            != expected["track_language"]
+        ):
+            raise ValueError("Track language mismatch")
         if cover != expected["cover"] or len(chapters) != len(expected["timeline"]):
             raise ValueError("Cover or chapter count mismatch")
         for (title, start, end), (label, a, b) in zip(chapters, expected["timeline"]):
@@ -55,23 +67,37 @@ def verify(file: Path, expected=None) -> dict:
         for k, v in expected["tags"].items():
             if tags.get(k) != v:
                 raise ValueError(f"Metadata mismatch for {k}")
-    sp.run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-xerror",
-            "-i",
-            str(file),
-            "-map",
-            "0:a",
-            "-f",
-            "null",
-            "-",
-        ],
-        check=True,
-    )
-    return dict(duration=duration, cover=cover, tags=tags, chapters=chapters)
+    decoded = 0
+    peak = 0.0
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-xerror",
+        "-protocol_whitelist",
+        "file",
+        "-f",
+        "mov",
+        "-i",
+        str(file),
+        "-map",
+        "0:a",
+        "-f",
+        "f32le",
+        "-",
+    ]
+    with sp.Popen(cmd, stdout=sp.PIPE) as proc:
+        while block := proc.stdout.read(96000):
+            samples = np.frombuffer(block, "<f4")
+            if not np.isfinite(samples).all():
+                raise ValueError("Invalid decoded samples")
+            decoded += len(samples)
+            peak = max(peak, float(np.max(abs(samples))))
+        if proc.wait() or peak < 0.0001 or abs(decoded / 24000 - duration) > 0.12:
+            raise ValueError("Incomplete or silent AAC stream")
+    if peak >= 1:
+        raise ValueError("Decoded audio reaches clipping level")
+    return dict(peak=peak, duration=duration, cover=cover, tags=tags, chapters=chapters)
 
 
 def package(folder: Path, j: dict):
@@ -152,6 +178,7 @@ def package(folder: Path, j: dict):
     lang = {"en": "eng", "en-us": "eng", "en-gb": "eng"}.get(
         meta.get("language", "").lower(), "und"
     )
+    j["track_language"] = lang
     cmd += [
         "-metadata:s:a:0",
         "language=" + lang,

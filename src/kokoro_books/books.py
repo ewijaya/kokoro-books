@@ -44,7 +44,6 @@ def epub(path: Path, notes=True) -> tuple:
         }
         toc = {}
         cover = None
-        nav = set()
         for x in package.findall("manifest/item"):
             name = items[x.get("id")]
             props = x.get("properties", "").split()
@@ -53,7 +52,6 @@ def epub(path: Path, notes=True) -> tuple:
             ) == [x.get("id")]:
                 cover = z.read(name)
             if "nav" in props:
-                nav.add(name)
                 for a in read(name).xpath(
                     '//nav[@*[local-name()="type"]="toc"]//a[@href]'
                 ):
@@ -62,14 +60,14 @@ def epub(path: Path, notes=True) -> tuple:
                 for point in read(name).iter("navPoint"):
                     toc.setdefault(
                         resolve(name, point.find("content").get("src")),
-                        point.findtext("navLabel/text"),
+                        clean(point.findtext("navLabel/text") or ""),
                     )
         chapters = []
         seen = set()
         pending = None
         for ref in package.findall("spine/itemref"):
             name = items[ref.get("idref")]
-            if name in seen or name in nav:
+            if name in seen:
                 continue
             seen.add(name)
             body = read(name).find("body")

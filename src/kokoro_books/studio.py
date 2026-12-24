@@ -62,11 +62,12 @@ def chunks(s: str):
         yield s
 
 
-def plan(book, p, preview=False):
+def plan(book: tuple, p: dict, preview: bool = False) -> Path:
     meta, chapters, cover = book
     entries = []
     for title, paras in chapters:
         parts = []
+        paragraphs = []
         for raw in paras:
             normal = clean(raw)
             spoken = normal
@@ -74,6 +75,9 @@ def plan(book, p, preview=False):
                 spoken = re.sub(
                     r"(?<!\w)" + re.escape(k) + r"(?!\w)", lambda _: v, spoken
                 )
+            if not spoken.strip():
+                raise ValueError("Empty paragraph after normalization")
+            paragraphs.append({"original": raw, "normalized": normal, "spoken": spoken})
             for s in chunks(spoken):
                 key = hashlib.sha256(
                     json.dumps([1, FILES, p, s], sort_keys=True).encode()
@@ -85,7 +89,7 @@ def plan(book, p, preview=False):
         if preview:
             parts = parts[:3]
         parts[-1]["pause"] = p["chapter_ms"]
-        entries.append(dict(title=title, parts=parts))
+        entries.append(dict(title=title, parts=parts, paragraphs=paragraphs))
         if preview:
             break
     folder = HOME / "jobs" / uuid.uuid4().hex[:12]
@@ -128,7 +132,7 @@ def cached(file):
     return np.frombuffer(data[32:], "<f4")
 
 
-def render(folder: Path, j: dict, redo=0):
+def render(folder: Path, j: dict, redo: int = 0, chapter: int = 0) -> None:
     paths = models()
     if j["models"] != FILES:
         raise ValueError("Model version changed")
@@ -136,15 +140,21 @@ def render(folder: Path, j: dict, redo=0):
     cache.mkdir(exist_ok=True)
     p = j["profile"]
     parts = [s for c in j["chapters"] for s in c["parts"]]
+    forced = set()
+    if chapter:
+        forced = {s["key"] for s in j["chapters"][chapter - 1]["parts"]}
     engine = None
     start = time.monotonic()
     generated = 0
+    atomic(folder / "progress", b"0")
     j.update(state="rendering", done=0)
     save(folder, j)
     for i, s in enumerate(parts, 1):
+        if not re.fullmatch("[a-f0-9]{64}", s["key"]):
+            raise ValueError("Invalid cache key")
         file = cache / s["key"]
         try:
-            if i == redo:
+            if i == redo or s["key"] in forced:
                 raise ValueError()
             a = cached(file)
             issues = check(a, s, p["speed"])
@@ -171,7 +181,7 @@ def render(folder: Path, j: dict, redo=0):
             generated += len(a) / 24000
         s.update(samples=len(a), issues=issues)
         j["done"] = i
-        save(folder, j)
+        atomic(folder / "progress", str(i).encode())
         elapsed = time.monotonic() - start
         print(
             f"{i}/{len(parts)} {elapsed:.1f}s ETA {elapsed * (len(parts) - i) / i:.0f}s {generated / elapsed:.2f}x",

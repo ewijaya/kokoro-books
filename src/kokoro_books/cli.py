@@ -47,6 +47,7 @@ def run():
     sub.add_parser("verify").add_argument("file", type=Path)
     resume = sub.add_parser("resume")
     resume.add_argument("id")
+    resume.add_argument("--chapter", type=int, default=0)
     resume.add_argument("--segment", type=int, default=0)
     for name in ("inspect", "convert", "preview", "calibre", "batch"):
         p = sub.add_parser(name)
@@ -90,6 +91,8 @@ def run():
     if cmd == "status":
         for f in sorted((HOME / "jobs").glob("*/manifest.json")):
             j = json.loads(f.read_bytes())
+            if j["state"] == "rendering" and (f.parent / "progress").exists():
+                j["done"] = int((f.parent / "progress").read_bytes())
             print(f.parent.name, j["state"], j["done"], j["meta"].get("title"))
         return
     if cmd == "verify":
@@ -108,7 +111,9 @@ def run():
         j = json.loads((folder / "manifest.json").read_bytes())
         if not 0 <= a.segment <= sum(len(c["parts"]) for c in j["chapters"]):
             raise ValueError("Segment out of range")
-        render(folder, j, a.segment)
+        if not 0 <= a.chapter <= len(j["chapters"]):
+            raise ValueError("Chapter out of range")
+        render(folder, j, a.segment, a.chapter)
         package(folder, j)
         return
     if cmd == "calibre":
