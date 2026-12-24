@@ -1,4 +1,5 @@
 import posixpath as pp
+import re
 import unicodedata
 from pathlib import Path
 from urllib.parse import unquote
@@ -119,10 +120,18 @@ def epub(path: Path, notes=True) -> tuple:
                     return
                 if label:
                     boundary(label)
-                block = (
-                    tag
-                    in ["p", "div", "blockquote", "section", "article", "aside", "li", "tr", "pre", "figure"]
-                )
+                block = tag in [
+                    "p",
+                    "div",
+                    "blockquote",
+                    "section",
+                    "article",
+                    "aside",
+                    "li",
+                    "tr",
+                    "pre",
+                    "figure",
+                ]
                 if block:
                     flush()
                 buf.append(" " if tag in ("br", "td", "th") else e.text or "")
@@ -137,3 +146,66 @@ def epub(path: Path, notes=True) -> tuple:
             pending = None if lines else title
             boundary(None)
         return meta, chapters, cover
+
+
+def selection(spec: str | None, count: int) -> list[int]:
+    if not spec:
+        return list(range(count))
+    result = []
+    for part in spec.split(","):
+        a, _, b = part.partition("-")
+        first, last = int(a), int(b or a)
+        if not 1 <= first <= last <= count:
+            raise ValueError(f"Range outside 1-{count}")
+        result.extend(range(first - 1, last))
+    if sorted(set(result)) != result:
+        raise ValueError("Choose ascending, unique ranges")
+    return result
+
+
+def load(path: Path, pages=None, notes=True) -> tuple:
+    import sys
+
+    ext = path.suffix.lower()
+    if pages and ext != ".pdf":
+        raise ValueError("--pages requires PDF")
+    if ext == ".epub":
+        return epub(path, notes)
+    meta = {"title": path.stem}
+    if ext == ".txt":
+        data = path.read_text(encoding="utf-8-sig")
+        paras = [s for s in re.split(r"\n[ \t]*\n", data) if clean(s)]
+        return meta, [(path.stem, paras)] if paras else [], None
+    if ext != ".pdf":
+        raise ValueError("Expected EPUB, PDF or UTF-8 TXT")
+    from collections import Counter
+
+    from pypdf import PdfReader
+
+    pdf = PdfReader(path)
+    if pdf.is_encrypted:
+        raise ValueError("Encrypted PDFs unsupported")
+    print(
+        "Check PDF reading order, running headers and line breaks before narration",
+        file=sys.stderr,
+    )
+    rows = []
+    for i in selection(pages, len(pdf.pages)):
+        lines = pdf.pages[i].extract_text().strip().splitlines()
+        if not lines:
+            raise ValueError(
+                f"Page {i + 1} has no text. Exclude with --pages or OCR separately"
+            )
+        rows.append((i, lines))
+    common = [Counter(clean(lines[k]) for _, lines in rows) for k in (0, -1)]
+    chapters = []
+    for i, lines in rows:
+        for k, c in zip((0, -1), common):
+            val = clean(lines[k])
+            if len(lines) > 2 and len(val) < 80 and c[val] >= max(4, len(rows) * 0.8):
+                print(
+                    f"Page {i + 1}: removing repeated margin {val!r}", file=sys.stderr
+                )
+                lines.pop(k)
+        chapters.append((f"Page {i + 1}", re.split(r"\n\s*\n", "\n".join(lines))))
+    return meta, chapters, None

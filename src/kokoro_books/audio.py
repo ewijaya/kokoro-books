@@ -1,0 +1,193 @@
+import json
+import subprocess as sp
+from pathlib import Path
+
+from .studio import HOME, atomic, cached, save
+
+
+def verify(file: Path, expected=None) -> dict:
+    info = json.loads(
+        sp.check_output(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_format",
+                "-show_chapters",
+                "-show_streams",
+                "-of",
+                "json",
+                str(file),
+            ]
+        )
+    )
+    streams = info["streams"]
+    audio = [x for x in streams if x["codec_type"] == "audio"]
+    if (
+        len(audio) != 1
+        or audio[0]["codec_name"] != "aac"
+        or audio[0]["channels"] != 1
+        or audio[0]["sample_rate"] != "24000"
+    ):
+        raise ValueError("Expected a single 24 kHz mono AAC track")
+    duration = float(audio[0]["duration"])
+    cover = any(x["disposition"]["attached_pic"] for x in streams)
+    tags = info["format"].get("tags", {})
+    chapters = []
+    end = 0
+    for c in info["chapters"]:
+        start = float(c["start_time"])
+        title = c.get("tags", {}).get("title")
+        if abs(start - end) > 0.01 or not title:
+            raise ValueError("Missing title or discontinuous chapters")
+        end = float(c["end_time"])
+        if end <= start:
+            raise ValueError("Empty chapter")
+        chapters.append([title, start, end])
+    if not chapters or abs(duration - end) > 0.12 or not tags.get("title"):
+        raise ValueError("Missing metadata or incomplete timeline")
+    if expected:
+        if cover != expected["cover"] or len(chapters) != len(expected["timeline"]):
+            raise ValueError("Cover or chapter count mismatch")
+        for (title, start, end), (label, a, b) in zip(chapters, expected["timeline"]):
+            if title != label or max(abs(start - a), abs(end - b)) > 0.01:
+                raise ValueError("Chapter mismatch")
+        for k, v in expected["tags"].items():
+            if tags.get(k) != v:
+                raise ValueError(f"Metadata mismatch for {k}")
+    sp.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-xerror",
+            "-i",
+            str(file),
+            "-map",
+            "0:a",
+            "-f",
+            "null",
+            "-",
+        ],
+        check=True,
+    )
+    return dict(duration=duration, cover=cover, tags=tags, chapters=chapters)
+
+
+def package(folder: Path, j: dict):
+    meta = j["meta"]
+    j.setdefault("bitrate", 64)
+    tags = dict(
+        title=meta.get("title") or "Untitled",
+        artist=meta.get("creator") or "Unknown",
+        composer=j["profile"]["name"],
+        genre="Audiobook",
+        comment="Narrator "
+        + j["profile"]["name"]
+        + " / "
+        + (meta.get("language") or j["profile"]["language"]),
+    )
+    j["tags"] = tags
+    timeline = j["timeline"] = []
+    metadata = [";FFMETADATA1"]
+    total = 0
+    issues = {}
+    for c in j["chapters"]:
+        start = total
+        for s in c["parts"]:
+            total += s["samples"] + 24 * s["pause"]
+            if s["issues"]:
+                issues.setdefault(c["title"], []).append([s["key"], s["issues"]])
+        title = c["title"]
+        timeline.append([title, start / 24000, total / 24000])
+        escaped = "".join("\\" + x if x in "\\;#=" else x for x in title)
+        metadata.extend(
+            [
+                "[CHAPTER]",
+                "TIMEBASE=1/24000",
+                f"START={start}",
+                f"END={total}",
+                "title=" + escaped,
+            ]
+        )
+    atomic(folder / "chapters.ffmeta", ("\n".join(metadata) + "\n").encode())
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "f32le",
+        "-ar",
+        "24000",
+        "-ac",
+        "1",
+        "-i",
+        "pipe:0",
+        "-f",
+        "ffmetadata",
+        "-i",
+        "chapters.ffmeta",
+    ]
+    if j["cover"]:
+        cmd += [
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "image2",
+            "-pattern_type",
+            "none",
+            "-c:v",
+            "png"
+            if (folder / "cover").read_bytes().startswith(b"\x89PNG")
+            else "mjpeg",
+            "-i",
+            "cover",
+        ]
+    cmd += ["-map", "0:a", "-map_metadata", "1", "-map_chapters", "1"]
+    if j["cover"]:
+        cmd += ["-map", "2:v", "-c:v", "mjpeg", "-disposition:v", "attached_pic"]
+    for k, v in tags.items():
+        cmd += ["-metadata", k + "=" + v]
+    lang = {"en": "eng", "en-us": "eng", "en-gb": "eng"}.get(
+        meta.get("language", "").lower(), "und"
+    )
+    cmd += [
+        "-metadata:s:a:0",
+        "language=" + lang,
+        "-metadata",
+        "media_type=2",
+        "-af",
+        "loudnorm=I=-19:TP=-2:LRA=11,aresample=24000",
+        "-ar",
+        "24000",
+        "-c:a",
+        "aac",
+        "-b:a",
+        str(j["bitrate"]) + "k",
+        "-f",
+        "ipod",
+        "partial.m4b",
+    ]
+    j["state"] = "packaging"
+    save(folder, j)
+    with sp.Popen(cmd, cwd=folder, stdin=sp.PIPE) as proc:
+        with proc.stdin as pipe:
+            for c in j["chapters"]:
+                for s in c["parts"]:
+                    a = cached(HOME / "cache" / s["key"])
+                    if len(a) != s["samples"]:
+                        raise ValueError("Cache length changed")
+                    pipe.write(a.tobytes())
+                    pipe.write(bytes(96 * s["pause"]))
+        if proc.wait():
+            raise ValueError("Encoding failed")
+    tmp = folder / "partial.m4b"
+    report = verify(tmp, j)
+    report["warnings"] = issues
+    out = folder / "book.m4b"
+    tmp.replace(out)
+    atomic(folder / "quality.json", json.dumps(report, indent=2).encode())
+    j["state"] = "complete"
+    save(folder, j)
+    print(out, len(issues), "chapters with warnings")
