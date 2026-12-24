@@ -68,3 +68,26 @@ def test_bad_ranges(spec):
 
 def test_range():
     assert selection("1,3-4", 5) == [0, 2, 3]
+
+
+def test_both_pdf_margins(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    import pypdf
+
+    class Page:
+        def __init__(self, i):
+            self.i = i
+
+        def extract_text(self):
+            return f"Banner\nLine {self.i}\nFooter"
+
+    monkeypatch.setattr(
+        pypdf,
+        "PdfReader",
+        lambda _: SimpleNamespace(
+            is_encrypted=False, pages=[Page(i) for i in range(5)]
+        ),
+    )
+    _, chapters, _ = load(tmp_path / "input.pdf", "2-5")
+    assert chapters == [(f"Page {i + 1}", [f"Line {i}"]) for i in range(1, 5)]

@@ -143,6 +143,15 @@ def render(folder: Path, j: dict, redo: int = 0, chapter: int = 0) -> None:
     forced = set()
     if chapter:
         forced = {s["key"] for s in j["chapters"][chapter - 1]["parts"]}
+    for s in parts:
+        if not re.fullmatch("[a-f0-9]{64}", s["key"]):
+            raise ValueError("Invalid cache key")
+    # Count uncached work so a reused chapter does not inflate the ETA.
+    missing = {s["key"] for s in parts if not (cache / s["key"]).is_file()}
+    remaining = missing | forced
+    if redo:
+        remaining.add(parts[redo - 1]["key"])
+    synthesized = 0
     engine = None
     start = time.monotonic()
     generated = 0
@@ -150,8 +159,6 @@ def render(folder: Path, j: dict, redo: int = 0, chapter: int = 0) -> None:
     j.update(state="rendering", done=0)
     save(folder, j)
     for i, s in enumerate(parts, 1):
-        if not re.fullmatch("[a-f0-9]{64}", s["key"]):
-            raise ValueError("Invalid cache key")
         file = cache / s["key"]
         try:
             if i == redo or s["key"] in forced:
@@ -179,12 +186,19 @@ def render(folder: Path, j: dict, redo: int = 0, chapter: int = 0) -> None:
             data = a.astype("<f4").tobytes()
             atomic(file, hashlib.sha256(data).digest() + data)
             generated += len(a) / 24000
+            synthesized += 1
+        remaining.discard(s["key"])
         s.update(samples=len(a), issues=issues)
         j["done"] = i
         atomic(folder / "progress", str(i).encode())
         elapsed = time.monotonic() - start
+        eta = (
+            f"{elapsed * len(remaining) / synthesized:.0f}s"
+            if synthesized
+            else ("pending" if remaining else "0s")
+        )
         print(
-            f"{i}/{len(parts)} {elapsed:.1f}s ETA {elapsed * (len(parts) - i) / i:.0f}s {generated / elapsed:.2f}x",
+            f"{i}/{len(parts)} {elapsed:.1f}s ETA {eta} {generated / elapsed:.2f}x",
             flush=True,
         )
     j.update(state="rendered", seconds=elapsed, new_audio=generated)

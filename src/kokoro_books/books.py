@@ -198,9 +198,10 @@ def load(path: Path, pages=None, notes=True) -> tuple:
     common = [Counter(clean(lines[k]) for _, lines in rows) for k in (0, -1)]
     chapters = []
     for i, lines in rows:
+        has_body = len(lines) > 2 and any(clean(line) for line in lines[1:-1])
         for k, c in zip((0, -1), common):
             val = clean(lines[k])
-            if len(lines) > 2 and len(val) < 80 and c[val] >= max(4, len(rows) * 0.8):
+            if has_body and len(val) < 80 and c[val] >= max(4, len(rows) * 0.8):
                 print(
                     f"Page {i + 1}: removing repeated margin {val!r}", file=sys.stderr
                 )
