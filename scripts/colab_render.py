@@ -39,7 +39,12 @@ def acquire(session, gpus, max_wait, pause):
     deadline = time.monotonic() + max_wait
     while True:
         for gpu in gpus:
-            colab("new", "-s", session, "--gpu", gpu, check=False)
+            try:
+                # Some accelerators queue silently instead of refusing.
+                subprocess.run(["colab", "new", "-s", session, "--gpu", gpu],
+                               capture_output=True, timeout=120)
+            except subprocess.TimeoutExpired:
+                colab("stop", "-s", session, check=False)
             if colab("status", "-s", session, check=False).returncode == 0:
                 print(f"Got {gpu} as session {session}", flush=True)
                 return gpu

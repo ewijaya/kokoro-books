@@ -5,7 +5,9 @@ python3 scripts/drive_share.py 3b653bde1ce0 --share    # plus link and WhatsApp 
 
 Files go to <remote>:Audiobooks/<Title> - <Author>/. The cover is the art
 embedded in the M4B. --share makes the M4B viewable by anyone with the link,
-so use it only for books you have the right to distribute.
+so use it only for books you have the right to distribute. With
+~/.config/kokoro-books/links.json set up, the message carries a tracked
+link (scripts/links.py) instead of the raw Drive URL.
 """
 
 import argparse
@@ -15,6 +17,8 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+import links
 
 HOME = Path(os.environ.get("KOKORO_BOOKS_HOME", Path.home() / ".kokoro-books"))
 
@@ -28,6 +32,9 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("job", help="job ID or path to an .m4b")
     p.add_argument("--share", action="store_true", help="create an anyone-with-link URL")
+    p.add_argument("--no-track", action="store_true",
+                   help="use the raw Drive link even if links.json is set up")
+    p.add_argument("--alias", help="tinyurl.com/<alias> for the tracked link")
     p.add_argument("--remote", default="gdrive")
     p.add_argument("--folder", default="Audiobooks")
     a = p.parse_args()
@@ -58,6 +65,10 @@ def main():
         return
 
     link = rclone("link", f"{dest}/{name}.m4b").strip()
+    if links.configured() and not a.no_track:
+        link = links.add(links.slugify(title), link, f"{title} — {author}")
+        link = links.shorten(link, a.alias or links.alias(title)) or link
+        print(f"Tracked link {link} (counts: python3 scripts/links.py stats)", flush=True)
     hours, rest = divmod(round(q["duration"] / 60), 60)
     size = src.stat().st_size / 1e6
     msg = (
