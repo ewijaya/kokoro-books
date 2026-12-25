@@ -104,6 +104,17 @@ bf_emma = 0.25
 
 IDs start with a lowercase ASCII letter and allow lowercase letters, digits, hyphens and underscores. Use en-us or en-gb, tested or experimental status, a list of genre strings and positive stock voice weights totaling one. Speed is 0.5 through 2.0. Pauses are integer milliseconds from 0 through 10000. Sentence pause is passed to Kokoro and also used between chunks. Paragraph and chapter gaps replace the final chunk gap. Dictionary entries are case-sensitive literal substitutions at word boundaries in file order. Inspect names and abbreviations carefully.
 
+## Colab GPU
+
+With a Colab subscription and an authenticated [google-colab-cli](https://github.com/googlecolab/google-colab-cli), render on a Colab GPU instead of locally:
+
+```sh
+uv run python scripts/colab_render.py --calibre 4925 --profile george-spanish --chapters 1,7-115
+uv run python scripts/colab_render.py book.epub --gpus L4,T4
+```
+
+The script builds a wheel of the checkout, tries `--gpus` in order (default H100, G4, A100, L4, T4) and retries every `--retry` seconds for up to `--max-wait`. It uploads the book and any local profile TOML, installs onnxruntime-gpu and the models, and renders detached on the VM, polling progress every `--poll` seconds. The finished job is downloaded to `~/.kokoro-books/jobs`, where status, verify and cover embedding work as usual. The session is stopped on success, failure or interrupt. A T4 measured about 15× real time against about 3× on an Apple M1 CPU. Check `colab usage` for compute-unit rates. Faster GPUs cost more per hour, and the uploaded book and audio stay in your Google account's runtime until it stops.
+
 ## Resume and check
 
 ```sh
