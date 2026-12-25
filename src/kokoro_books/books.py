@@ -36,8 +36,13 @@ def epub(path: Path, notes=True) -> tuple:
         package = read(opf)
         meta = {
             k: clean(", ".join(x.text or "" for x in package.findall("metadata/" + k)))
-            for k in ("title", "creator", "language", "subject")
+            for k in ("title", "language", "subject")
         }
+        # Catalogue order "Urbano, Pilar" reads as "Pilar Urbano".
+        meta["creator"] = clean(", ".join(
+            re.sub(r"^([^,]+),\s*([^,]+)$", r"\2 \1", clean(x.text or ""))
+            for x in package.findall("metadata/creator")
+        ))
         items = {
             x.get("id"): resolve(opf, x.get("href"))
             for x in package.findall("manifest/item")

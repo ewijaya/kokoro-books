@@ -50,6 +50,7 @@ def main():
     q = json.loads((folder / "quality.json").read_bytes())
     title = j["meta"].get("title") or "Untitled"
     author = j["meta"].get("creator") or "Unknown"
+    author = re.sub(r"^([^,]+),\s*([^,]+)$", r"\2 \1", author)  # "Urbano, Pilar"
     name = re.sub(r'[\\/:*?"<>|]', "", f"{title} - {author}").strip()
     dest = f"{a.remote}:{a.folder}/{name}"
 
@@ -73,8 +74,7 @@ def main():
     size = src.stat().st_size / 1e6
     msg = (
         f"🎧 *{title}* — {author}\n"
-        f"Audiobook · {hours} h {rest:02d} min · {len(q['chapters'])} chapters · "
-        f"narrated by an AI voice ({j['profile']['name'].split(' (')[0]})\n\n"
+        f"Audiobook · {hours} h {rest:02d} min · {len(q['chapters'])} chapters\n\n"
         f"Download ({size:.0f} MB, M4B): {link}\n\n"
         "Open it in an audiobook app to keep chapters and your place: "
         "BookPlayer (iPhone) or Smart AudioBook Player (Android)."
