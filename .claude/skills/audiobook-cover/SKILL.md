@@ -1,13 +1,15 @@
 ---
 name: audiobook-cover
-description: Create a premium, retail-quality square audiobook cover (Audible/ACX grade, 2400x2400 JPEG) from a book's existing Kindle or print cover in the local Calibre library, generating the artwork with the Codex built-in imagegen skill, then optionally embed it into a kokoro-books M4B. Use when the user asks for an "audiobook cover", "Audible-style cover", "square cover for the M4B", or to "make/replace the cover" of an audiobook made with kokoro-books.
+description: Create a premium, retail-quality square audiobook cover (Audible/ACX grade, 2400x2400 JPEG) from a book's existing Kindle or print cover in the local Calibre library, generating the artwork with the Codex built-in imagegen skill, adding a thin diagonal AUDIOBOOK corner sash, then optionally embedding it into a kokoro-books M4B. Use when the user asks for an "audiobook cover", "Audible-style cover", "square cover for the M4B", or to "make/replace the cover" of an audiobook made with kokoro-books.
 ---
 
 # Premium Audiobook Cover from a Calibre Cover (`audiobook-cover`)
 
 The Calibre cover is the **reference**. The Codex built-in `image_gen` tool (via the `imagegen` skill) **recreates** it as a square cover. Do not just letterbox, pad or upscale the portrait cover, and do not make the artwork with Pillow, SVG or HTML. Calibre covers are often small (around 450×680), so the art has to be regenerated at full resolution.
 
-`SKILL_DIR` is the directory this file was loaded from. `COVER="python3 $SKILL_DIR/scripts/cover.py"`.
+Every finished cover carries a thin diagonal **AUDIOBOOK** sash in one corner (step 4). The sash is a deterministic overlay on the approved artwork, never part of the Codex prompt.
+
+`SKILL_DIR` is the directory this file was loaded from. `COVER="python3 $SKILL_DIR/scripts/cover.py"`. The `label` step needs Pillow: `LABEL="uv run -q --with pillow python $SKILL_DIR/scripts/cover.py label"`.
 
 ## 1. Get the source cover and metadata
 
@@ -44,7 +46,7 @@ Style/medium: <faithful to the original: e.g. flat minimalist graphic design / o
 Color palette: <palette with hex values from the original>
 Typography: <typeface style and hierarchy from the original>. The title must stay large and readable at a 200 px thumbnail; the author name is clearly secondary but prominent.
 Text (verbatim, and nothing else): title "<Title>"; <subtitle "<Subtitle>";> author "<Author as printed>". Spell exactly: <T-I-T-L-E letter by letter for any tricky words>.
-Constraints: no other text of any kind — no "Unabridged", "Audiobook", narrator credits, Audible or publisher logos, taglines, quotes, barcodes or prices. No pseudo-text, smudged lettering or watermark. Keep the original's identity recognisable at a glance.
+Constraints: no other text of any kind — no "Unabridged", "Audiobook" (the sash is added afterwards), narrator credits, Audible or publisher logos, taglines, quotes, barcodes or prices. No pseudo-text, smudged lettering or watermark. Keep the original's identity recognisable at a glance.
 Avoid: AI artefacts, warped letterforms, extra fingers or faces, muddy gradients, over-sharpening, generic stock imagery not present in the original.
 
 Generate at the largest square size the tool supports (2048x2048 or larger if possible).
@@ -66,14 +68,28 @@ After generating, copy the final PNG to ./raw-<N>.png in the current directory a
    ```
    It also writes `cover-thumb.jpg` (240 px). **Read the thumbnail** and confirm the title is readable at storefront size. The built-in `image_gen` currently returns squares at **1254×1254** even when asked for 2048, so `upscaled: true` is expected: tell the user the native render size. Flat graphic covers survive the ~1.9× upscale well; for photographic or finely detailed art, mention that a native 2880×2880 render needs the imagegen CLI fallback (`gpt-image-2`, requires `OPENAI_API_KEY`), and use it only if they opt in.
 
-## 4. Embed into the audiobook (optional)
+## 4. Add the AUDIOBOOK sash (required)
+
+Overlay the label on the finished art. **Do not** ask Codex to add it: regenerating the whole image just for a label redraws faces and lettering and makes them drift. The overlay keeps the approved art pixel-for-pixel and gives crisp type. Keep `cover.jpg` clean and write the labelled version beside it:
+```bash
+$LABEL "<work>/cover.jpg" "<work>/cover-audiobook.jpg" --corner <br|bl|tr|tl> --bg "<hex>" --fg "<hex>"
+```
+The sash is a band 4.2% of the width thick, centred across the chosen corner and set in about 23.5% from both edges (`--thickness` and `--inset` are fractions of the width). The text is spaced-out Avenir Next Demi Bold. On `br`/`tl` it reads upwards; on `bl`/`tr` it reads downwards.
+
+**Choose the corner per cover.** The bottom right is not always right. Look at the triangle each corner covers, out to about a quarter of the width along both edges. Pick the corner whose triangle holds **no lettering, no faces and none of the key motif**: quiet background, dark clothing, sky or plain field. If several are clear, prefer bottom right, then bottom left, then top right, then top left. If none is clear, reduce `--inset` (no lower than 0.18) for a smaller corner. If that still collides, show the user the best option and say what it touches.
+
+**Choose colours from the cover's palette.** The sash takes an accent colour from the cover, and the text takes the darkest (or lightest) palette colour so it contrasts with the sash. The sash must also stand out from whatever is under it: an orange sash over an orange balloon disappears, so either change corner or use another palette colour. Default to `#FFFFFF` with `#111111` text only when the cover has no usable accent.
+
+Keep the text as `AUDIOBOOK`. Never use "Audible", "Only from Audible" or Audible's yellow-sash trade dress. Don't add "Unabridged" or a "Read by" line unless the user asks, and never credit the synthetic kokoro voice as a narrator. **Read `cover-audiobook.jpg`** and confirm the sash clears all text and faces and that its own lettering is legible.
+
+## 5. Embed into the audiobook (optional)
 
 kokoro-books jobs live at `~/.kokoro-books/jobs/<job_id>/book.m4b` (see `kokoro-books status`). Embedding never re-encodes the audio and never overwrites the original:
 ```bash
-$COVER embed ~/.kokoro-books/jobs/<job_id>/book.m4b "<work>/cover.jpg" [--out "<dest>.m4b"]
+$COVER embed ~/.kokoro-books/jobs/<job_id>/book.m4b "<work>/cover-audiobook.jpg" [--out "<dest>.m4b"]
 ```
 The default output is `book-cover.m4b` next to the input. The script checks for exactly one `attached_pic` stream and reports the chapter count. Leave `book.m4b` and the job manifest alone so `kokoro-books verify` still matches the job.
 
-## 5. Report
+## 6. Report
 
-Give the final `cover.jpg` path, its size and the attempt count. If embedded, also give the M4B path. Include the final prompt and a one-line note on how it departs from the source layout. These covers are derived from the publisher's artwork and are for **private listening only**, in line with the redistribution boundaries in the kokoro-books README.
+Give the `cover-audiobook.jpg` path (and the clean `cover.jpg`), the size, the attempt count, and the sash corner and colours with a few words on why that corner. If embedded, also give the M4B path. Include the final prompt and a one-line note on how it departs from the source layout. These covers are derived from the publisher's artwork and are for **private listening only**, in line with the redistribution boundaries in the kokoro-books README.

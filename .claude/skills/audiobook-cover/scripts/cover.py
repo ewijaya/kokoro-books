@@ -112,6 +112,39 @@ def finalize(a):
                           upscaled=side < a.size, thumb=str(thumb)), indent=2))
 
 
+def label(a):
+    from PIL import Image, ImageDraw, ImageFont
+
+    def rgb(h):
+        h = h.lstrip("#")
+        return tuple(int(h[i : i + 2], 16) for i in (0, 2, 4)) + (255,)
+
+    im = Image.open(a.cover).convert("RGB")
+    W, H = im.size
+    band, d = round(W * a.thickness), round(W * a.inset)
+    # Strip long enough to run off both edges of the corner.
+    L = round(d * 2 ** 0.5) + band * 2
+    strip = Image.new("RGBA", (L, band), rgb(a.bg))
+    font = ImageFont.truetype(
+        "/System/Library/Fonts/Avenir Next.ttc", round(band * 0.52), index=2
+    )  # Demi Bold
+    g = ImageDraw.Draw(strip)
+    track = round(band * 0.16)
+    widths = [g.textlength(c, font=font) for c in a.text]
+    x = (L - (sum(widths) + track * (len(a.text) - 1))) / 2
+    for c, w in zip(a.text, widths):
+        g.text((x, band / 2), c, font=font, fill=rgb(a.fg), anchor="lm")
+        x += w + track
+    # "/" corners read upwards, "\" corners read downwards.
+    rot = strip.rotate(45 if a.corner in ("br", "tl") else -45,
+                       resample=Image.BICUBIC, expand=True)
+    cx = W - d / 2 if a.corner[1] == "r" else d / 2
+    cy = H - d / 2 if a.corner[0] == "b" else d / 2
+    im.paste(rot, (round(cx - rot.width / 2), round(cy - rot.height / 2)), rot)
+    im.save(a.out, "JPEG", quality=92, dpi=(72, 72))
+    print(json.dumps(dict(cover=str(a.out), corner=a.corner, size=[W, H])))
+
+
 def embed(a):
     out = a.out or a.m4b.with_name(a.m4b.stem + "-cover.m4b")
     if out.resolve() == a.m4b.resolve():
@@ -151,12 +184,21 @@ def main():
     f.add_argument("raw", type=Path)
     f.add_argument("out", type=Path)
     f.add_argument("--size", type=int, default=2400)
+    lb = sub.add_parser("label", help="Overlay a thin diagonal corner sash (needs Pillow)")
+    lb.add_argument("cover", type=Path)
+    lb.add_argument("out", type=Path)
+    lb.add_argument("--corner", choices=["br", "bl", "tr", "tl"], required=True)
+    lb.add_argument("--bg", default="#FFFFFF", help="sash colour, hex")
+    lb.add_argument("--fg", default="#111111", help="text colour, hex")
+    lb.add_argument("--text", default="AUDIOBOOK")
+    lb.add_argument("--thickness", type=float, default=0.042, help="fraction of width")
+    lb.add_argument("--inset", type=float, default=0.235, help="fraction of width")
     e = sub.add_parser("embed", help="Replace the cover of an M4B without re-encoding")
     e.add_argument("m4b", type=Path)
     e.add_argument("cover", type=Path)
     e.add_argument("--out", type=Path)
     a = p.parse_args()
-    {"source": source, "finalize": finalize, "embed": embed}[a.cmd](a)
+    {"source": source, "finalize": finalize, "label": label, "embed": embed}[a.cmd](a)
 
 
 if __name__ == "__main__":
