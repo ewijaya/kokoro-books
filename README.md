@@ -71,6 +71,7 @@ Run `kokoro-books profiles` for presets and `kokoro-books voices` for the instal
 | --- | --- | --- |
 | heart (default) | af_heart | American |
 | george | bm_george | British |
+| george-spanish | bm_george | British, Castilian respellings of Spanish names |
 | emma | bf_emma | British |
 | michael | am_michael | American |
 | isabella | bf_isabella | British |

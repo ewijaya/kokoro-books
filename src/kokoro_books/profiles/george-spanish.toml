@@ -1,0 +1,61 @@
+id = "george-spanish"
+name = "George (Spanish names)"
+description = "George with Castilian respellings for Spanish names"
+language = "en-gb"
+accent = "British"
+status = "experimental"
+genres = ["general"]
+speed = 1.0
+sentence_ms = 120
+paragraph_ms = 350
+chapter_ms = 1000
+
+[voices]
+bm_george = 1.0
+
+# Respellings for espeak en-gb; checked against the Kokoro phonemizer.
+# Castilian: c/z as "th", v as "b", j as "h". Accented forms Kokoro already
+# reads well (Doña, José, Escrivá, Peñon) are used as targets.
+[dictionary]
+"Fr" = "Father"
+"Josemaria" = "Hosema-reea"
+"Josemaría" = "Hosema-reea"
+"Escriva" = "Escrivá"
+"Casciaro" = "Cassyahro"
+"Alvaro" = "Alba-ro"
+"Portillo" = "Por-teeyo"
+"Dona" = "Doña"
+"Penon" = "Peñon"
+"Ferraz" = "Feh-rath"
+"Albacete" = "Alba-thettay"
+"Albareda" = "Alba-rayda"
+"Torrevieja" = "Torray-byeha"
+"Torreciudad" = "Torre-theeoo-dad"
+"Guadalupe" = "Gwada-loopay"
+"Burgos" = "Boorgoss"
+"Hoyos" = "Oyoss"
+"Murcia" = "Moor-thia"
+"Calatayud" = "Kalata-yood"
+"Teruel" = "Teh-roo-ell"
+"Chapala" = "Cha-pahla"
+"Mediodia" = "Medio-deea"
+"Noticias" = "No-teethyas"
+"Ignacio" = "Eeg-nahthyo"
+"Isidoro" = "Eeseedoro"
+"Micaela" = "Meeka-ehla"
+"Vicente" = "Bee-thentay"
+"Javier" = "Ha-byair"
+"Ybarra" = "Ee-barra"
+"Garnica" = "Gar-neeka"
+"Vallespin" = "Ba-yes-peen"
+"Capistran" = "Kapees-tran"
+"Zorzano" = "Thor-thahno"
+"Echevarria" = "Etcheh-barreea"
+"Jimenez" = "Heemaynez"
+"Fernandez" = "Fer-nahndeth"
+"Hernandez" = "Er-nahndeth"
+"Rodriguez" = "Rod-reegheth"
+"Gonzalez" = "Gon-thahleth"
+"Lopez" = "Lohpeth"
+"Ramirez" = "Ra-meereth"
+"Nunez" = "Noonyeth"
