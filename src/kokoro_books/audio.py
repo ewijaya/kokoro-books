@@ -1,5 +1,7 @@
 import json
+import re
 import subprocess as sp
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -137,24 +139,36 @@ def package(folder: Path, j: dict):
             ]
         )
     atomic(folder / "chapters.ffmeta", ("\n".join(metadata) + "\n").encode())
-    cmd = [
-        "ffmpeg",
-        "-y",
-        "-v",
-        "error",
-        "-f",
-        "f32le",
-        "-ar",
-        "24000",
-        "-ac",
-        "1",
-        "-i",
-        "pipe:0",
-        "-f",
-        "ffmetadata",
-        "-i",
-        "chapters.ffmeta",
-    ]
+    raw = ["-f", "f32le", "-ar", "24000", "-ac", "1", "-i", "pipe:0"]
+
+    def feed(proc):
+        with proc.stdin as pipe:
+            for c in j["chapters"]:
+                for s in c["parts"]:
+                    a = cached(HOME / "cache" / s["key"])
+                    if len(a) != s["samples"]:
+                        raise ValueError("Cache length changed")
+                    pipe.write(a.tobytes())
+                    pipe.write(bytes(96 * s["pause"]))
+
+    # Measure once, then apply a fixed gain. Single-pass loudnorm resamples to
+    # 192 kHz and took most of the packaging time.
+    j["state"] = "packaging"
+    save(folder, j)
+    measure = ["ffmpeg", "-v", "info", "-nostats", *raw]
+    measure += ["-af", "ebur128=framelog=quiet", "-f", "null", "-"]
+    with sp.Popen(measure, stdin=sp.PIPE, stderr=sp.PIPE) as proc:
+        with ThreadPoolExecutor(1) as pool:
+            log = pool.submit(proc.stderr.read)
+            feed(proc)
+            summary = log.result().decode(errors="replace").rpartition("Summary:")[2]
+        if proc.wait():
+            raise ValueError("Loudness measurement failed")
+    loudness = float(re.search(r"I:\s+(-?[\d.]+|-inf) LUFS", summary)[1])
+    gain = -19 - loudness if loudness > -70 else 0.0
+    j["gain_db"] = round(gain, 2)
+    cmd = ["ffmpeg", "-y", "-v", "error", *raw, "-f", "ffmetadata"]
+    cmd += ["-i", "chapters.ffmeta"]
     if j["cover"]:
         cmd += [
             "-protocol_whitelist",
@@ -185,9 +199,9 @@ def package(folder: Path, j: dict):
         "-metadata",
         "media_type=2",
         "-af",
-        "loudnorm=I=-19:TP=-2:LRA=11,aresample=24000",
-        "-ar",
-        "24000",
+        # A 0.7 sample limit keeps AAC true peaks under -2 dBTP.
+        f"volume={gain:.2f}dB,"
+        "alimiter=limit=0.7:level=0:attack=5:release=50:latency=1",
         "-c:a",
         "aac",
         "-b:a",
@@ -196,17 +210,8 @@ def package(folder: Path, j: dict):
         "ipod",
         "partial.m4b",
     ]
-    j["state"] = "packaging"
-    save(folder, j)
     with sp.Popen(cmd, cwd=folder, stdin=sp.PIPE) as proc:
-        with proc.stdin as pipe:
-            for c in j["chapters"]:
-                for s in c["parts"]:
-                    a = cached(HOME / "cache" / s["key"])
-                    if len(a) != s["samples"]:
-                        raise ValueError("Cache length changed")
-                    pipe.write(a.tobytes())
-                    pipe.write(bytes(96 * s["pause"]))
+        feed(proc)
         if proc.wait():
             raise ValueError("Encoding failed")
     tmp = folder / "partial.m4b"
